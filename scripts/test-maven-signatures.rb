@@ -52,7 +52,7 @@ class MavenSignaturesTest < Minitest::Test
     assert status.success?, error
   end
 
-  def verify(real_gpg: false)
+  def verify(real_gpg: false, version: "1.0.0")
     archive
     original = MavenSignatures.method(:command)
     inspection = lambda do |*arguments|
@@ -69,13 +69,30 @@ class MavenSignaturesTest < Minitest::Test
       end
     end
     MavenSignatures.stub(:command, inspection) do
-      MavenSignatures.verify!(repository: @repository, aars: @aars, version: "1.0.0", signer: @signer)
+      MavenSignatures.verify!(repository: @repository, aars: @aars, version: version, signer: @signer)
     end
   end
 
   def test_all_core_and_ui_payloads_and_signatures_are_checked
     verify
     assert_equal 10, @verified.length
+  end
+
+  def test_signed_inventory_after_1_3_0
+    @files.delete_if { |name, _| name.end_with?(".sha512") || name.include?(".asc.") }
+    @files.transform_keys! { |name| name.gsub("1.0.0", "1.3.1") }
+    assert_equal 50, @files.size
+    assert_equal 40, MavenSignatures.inventory("1.3.1", false).size
+    verify(version: "1.3.1")
+    assert_equal 10, @verified.length
+    name = @payloads.first.gsub("1.0.0", "1.3.1")
+    %w[.sha512 .asc.md5].each do |suffix|
+      @files[name + suffix] = "extra"
+      assert_raises(MavenSignatures::Error) { verify(version: "1.3.1") }
+      @files.delete(name + suffix)
+    end
+    @files.delete(name + ".sha256")
+    assert_raises(MavenSignatures::Error) { verify(version: "1.3.1") }
   end
 
   def test_wrong_signer_or_missing_explicit_fingerprint_is_rejected

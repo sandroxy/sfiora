@@ -9,7 +9,8 @@
         "native/android",
         "plugin.json",
         "scripts/package-native-android.sh",
-        "scripts/release-common.sh"
+        "scripts/release-common.sh",
+        "scripts/verify-maven-signatures.rb"
       ],
       "roles": [
         "native-android-core-aar",

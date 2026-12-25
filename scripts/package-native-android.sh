@@ -42,12 +42,9 @@ done
 rm -f "${repository_path}" "${repository_path}.sha256"
 (
     cd "${repository_dir}"
-    find . -type f \
-        ! -name 'maven-metadata.xml' \
-        ! -name 'maven-metadata.xml.*' \
-        -print \
-        | LC_ALL=C sort \
-        | zip -q -X "${repository_path}" -@
+    ruby -I "${script_dir}" -rverify-maven-signatures -e '
+        puts MavenSignatures.inventory(ARGV.fetch(0), !ENV["SFIORA_SIGNING_KEY"].to_s.empty?)
+    ' "${sfiora_version}" | zip -q -MM -X "${repository_path}" -@
 )
 sfiora_write_checksum "${repository_path}"
 

@@ -1,0 +1,56 @@
+// These libraries are Java-only. The standard doclet supplies searchable,
+// self-contained pages without bundling Dokka's duplicate web assets.
+def compileJava = tasks.named("compileReleaseJavaWithJavac", JavaCompile)
+def apiDocs = tasks.register("releaseJavadoc", Javadoc) {
+    source compileJava.map { it.source }
+    classpath = files(compileJava.map { it.classpath })
+    destinationDir = layout.buildDirectory.dir("docs/javadoc").get().asFile
+    title = "${project.name} ${project.version} API"
+    options.encoding = "UTF-8"
+    options.locale = "en"
+    // JDK 17 also consults the JVM locale for navigation and search labels.
+    options.jFlags("-Duser.language=en", "-Duser.country=US")
+    options.noTimestamp = true
+    options.addBooleanOption("Xdoclint:all,-missing", true)
+    options.addBooleanOption("Werror", true)
+}
+def docsJar = tasks.register("releaseJavadocJar", Jar) {
+    // Gradle does not track changes to CopySpec filter closures as inputs.
+    inputs.file(rootProject.file("javadoc.gradle")).withPathSensitivity(PathSensitivity.NONE)
+    archiveClassifier = "javadoc"
+    from(apiDocs)
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    filteringCharset = "UTF-8"
+    // Some JDK distributions omit the bundled font but still import it.
+    filesMatching("stylesheet.css") { entry ->
+        if (!new File(entry.file.parentFile, "resources/fonts/dejavu.css").isFile()) {
+            entry.filter { line -> line.trim() == "@import url('resources/fonts/dejavu.css');" ? null : line }
+        }
+    }
+    // JDK 17 can link the constants index to a package prefix while
+    // emitting the full package name as the section ID.
+    filesMatching("constant-values.html") { entry ->
+        def html = entry.file.getText("UTF-8")
+        def pkg = android.namespace
+        def prefix = pkg.tokenize(".").take(2).join(".")
+        if (!html.contains("id=\"${prefix}\"") && html.contains("id=\"${pkg}\"")) {
+            entry.filter { line -> line.replace("href=\"#${prefix}\"", "href=\"#${pkg}\"") }
+        }
+    }
+}
+
+// Publish a documentation variant so Gradle metadata also names and hashes
+// the same JAR that Maven clients request with the javadoc classifier.
+def documentation = configurations.create("releaseJavadocElements") {
+    canBeResolved = false
+    canBeConsumed = true
+    attributes {
+        attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.DOCUMENTATION))
+        attribute(DocsType.DOCS_TYPE_ATTRIBUTE, objects.named(DocsType, DocsType.JAVADOC))
+        attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling, Bundling.EXTERNAL))
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+    }
+    outgoing.artifact(docsJar)
+}
+components.release.addVariantsFromConfiguration(documentation) {}

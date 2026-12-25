@@ -60,6 +60,11 @@ when "github"
   puts "Android AARs and their sidecars are added later by Mirror Android AAR, from published Maven Central bytes."
   puts "The Maven ZIP belongs in Central Portal; other candidate checksums remain local acceptance evidence."
 when "maven"
+  bundle = path.call("native-android-maven-repository")
+  summary, status = Open3.capture2e("unzip", "-Z", "-t", bundle.to_s)
+  abort(summary) unless status.success?
+  puts "Maven bundle #{summary.strip} (#{File.size(bundle)} bytes ZIP)"
+  puts "Check the organization's remaining file, size and release allowances in Usage Center."
   puts "In https://central.sonatype.com/publishing upload this signed Central bundle in user-managed mode:"
   puts path.call("native-android-maven-repository")
   puts "Deployment Name: sfiora-#{version}. Publish after portal validation."

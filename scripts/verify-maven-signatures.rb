@@ -5,6 +5,7 @@ require "tmpdir"
 module MavenSignatures
   class Error < StandardError; end
   HASHES = {"md5" => Digest::MD5, "sha1" => Digest::SHA1, "sha256" => Digest::SHA256, "sha512" => Digest::SHA512}.freeze
+  PAYLOAD_HASHES = HASHES.reject { |key, _| key == "sha512" }.freeze
   module_function
 
   def command(*arguments)
@@ -13,31 +14,54 @@ module MavenSignatures
     output
   end
 
-  def verify!(repository:, aars:, version:, signer:)
-    raise Error, "An explicit signing fingerprint is required" unless
-      signer.is_a?(String) && signer.match?(/\A(?:[0-9A-F]{40}|[0-9A-F]{64})\z/)
-    raise Error, "Unexpected Maven version or artifacts" unless
-      version.is_a?(String) && version.match?(/\A(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\z/) &&
-        aars.keys.sort == %w[sfiora sfiora-ui]
-    payloads = aars.keys.sort.flat_map do |name|
+  def payloads(version)
+    raise Error, "Unexpected Maven version" unless
+      version.is_a?(String) && version.match?(/\A(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\z/)
+    %w[sfiora sfiora-ui].flat_map do |name|
       prefix = "io/github/sandroxy/#{name}/#{version}/#{name}-#{version}"
       [".aar", ".pom", ".module", "-sources.jar", "-javadoc.jar"].map { |suffix| prefix + suffix }
     end
-    expected = payloads.flat_map do |path|
-      [path, path + ".asc"].flat_map { |name| [name] + HASHES.keys.map { |hash| name + "." + hash } }
+  end
+
+  def checksums(version, name)
+    # Retain the exact contract for previously signed repositories.
+    return HASHES if Gem::Version.new(version) <= Gem::Version.new("1.3.0")
+    name.end_with?(".asc") ? {} : PAYLOAD_HASHES
+  end
+
+  def inventory(version, signed)
+    payloads(version).flat_map do |path|
+      (signed ? [path, path + ".asc"] : [path]).flat_map do |name|
+        [name] + checksums(version, name).keys.map { |hash| name + "." + hash }
+      end
     end.sort
+  end
+
+  def verify_inventory!(repository, version, signed)
+    expected = inventory(version, signed)
     entries = command("unzip", "-Z1", repository).lines.map(&:chomp)
     raise Error, "Maven archive contains unexpected, duplicate or unsafe entries" unless entries.sort == expected
+    inputs = payloads(version)
+    inputs += inputs.map { |path| path + ".asc" } if signed
+    inputs.each do |name|
+      content = command("unzip", "-p", repository, name)
+      checksums(version, name).each do |algorithm, type|
+        recorded = command("unzip", "-p", repository, name + "." + algorithm).strip
+        raise Error, "Maven #{algorithm} mismatch: #{name}" unless recorded == type.hexdigest(content)
+      end
+      yield name, content if block_given?
+    end
+  end
+
+  def verify!(repository:, aars:, version:, signer:)
+    raise Error, "An explicit signing fingerprint is required" unless
+      signer.is_a?(String) && signer.match?(/\A(?:[0-9A-F]{40}|[0-9A-F]{64})\z/)
+    raise Error, "Unexpected Maven artifacts" unless aars.keys.sort == %w[sfiora sfiora-ui]
     Dir.mktmpdir("sfiora-maven-signatures-") do |directory|
-      payloads.each do |path|
-        [path, path + ".asc"].each do |entry|
-          content = command("unzip", "-p", repository, entry)
-          File.binwrite(File.join(directory, File.basename(entry)), content)
-          HASHES.each do |algorithm, type|
-            recorded = command("unzip", "-p", repository, entry + "." + algorithm).strip
-            raise Error, "Maven #{algorithm} mismatch: #{entry}" unless recorded == type.hexdigest(content)
-          end
-        end
+      verify_inventory!(repository, version, true) do |entry, content|
+        File.binwrite(File.join(directory, File.basename(entry)), content)
+      end
+      payloads(version).each do |path|
         payload = File.join(directory, File.basename(path))
         output = command("gpg", "--batch", "--no-auto-key-retrieve", "--no-auto-check-trustdb",
           "--status-fd", "1", "--verify", payload + ".asc", payload)

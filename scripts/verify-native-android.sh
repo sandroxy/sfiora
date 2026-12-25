@@ -26,7 +26,7 @@ if [[ -n "${signature_fingerprint}" ]] && [[ ${require_signatures} -ne 1 ]]; the
     exit 1
 fi
 
-for command_name in jar openssl unzip; do
+for command_name in jar ruby unzip; do
     sfiora_require_command "${command_name}"
 done
 
@@ -113,61 +113,23 @@ if ! grep -Fq 'android.permission.NFC' "${core_manifest}" \
     exit 1
 fi
 
+if [[ ${require_signatures} -eq 1 && -n "${signature_fingerprint}" ]]; then
+    ruby -I "${script_dir}" -rverify-maven-signatures -e '
+      repository, core, ui, version, signer = ARGV
+      MavenSignatures.verify!(repository: repository, aars: {"sfiora" => core, "sfiora-ui" => ui},
+        version: version, signer: signer)
+    ' "${repository_artifact}" "${core_artifact}" "${ui_artifact}" "${sfiora_version}" "${signature_fingerprint}"
+else
+    ruby -I "${script_dir}" -rverify-maven-signatures -e '
+      MavenSignatures.verify_inventory!(ARGV.fetch(0), ARGV.fetch(1), ARGV.fetch(2) == "1")
+    ' "${repository_artifact}" "${sfiora_version}" "${require_signatures}"
+fi
 repository_dir="${temporary_dir}/maven"
 mkdir -p "${repository_dir}"
 unzip -q "${repository_artifact}" -d "${repository_dir}"
-repository_metadata="$(find "${repository_dir}" -type f -name 'maven-metadata.xml*' -print)"
-if [[ -n "${repository_metadata}" ]]; then
-    echo "Fixed-version Maven candidate must not contain repository metadata." >&2
-    exit 1
-fi
-
-verify_repository_checksum() {
-    local packaged_file="$1"
-    local algorithm="$2"
-    local checksum_file="${packaged_file}.${algorithm}"
-    local expected_checksum
-    local actual_checksum
-    if [[ ! -f "${checksum_file}" ]]; then
-        echo "Maven checksum is missing: ${checksum_file}" >&2
-        exit 1
-    fi
-    expected_checksum="$(tr -d '[:space:]' < "${checksum_file}")"
-    actual_checksum="$(openssl dgst "-${algorithm}" "${packaged_file}" | awk '{ print $NF }')"
-    if [[ "${actual_checksum}" != "${expected_checksum}" ]]; then
-        echo "Maven ${algorithm} mismatch: ${packaged_file}" >&2
-        exit 1
-    fi
-}
 
 for artifact_id in sfiora sfiora-ui; do
     version_dir="${repository_dir}/io/github/sandroxy/${artifact_id}/${sfiora_version}"
-    for suffix in aar pom module sources.jar javadoc.jar; do
-        packaged_file="${version_dir}/${artifact_id}-${sfiora_version}-${suffix}"
-        case "${suffix}" in
-            aar|pom|module)
-                packaged_file="${version_dir}/${artifact_id}-${sfiora_version}.${suffix}"
-                ;;
-        esac
-        if [[ ! -f "${packaged_file}" ]]; then
-            echo "Maven artifact is missing: ${packaged_file}" >&2
-            exit 1
-        fi
-        for algorithm in md5 sha1 sha256 sha512; do
-            verify_repository_checksum "${packaged_file}" "${algorithm}"
-        done
-        if [[ ${require_signatures} -eq 1 ]]; then
-            signature_path="${packaged_file}.asc"
-            if [[ ! -f "${signature_path}" ]]; then
-                echo "Maven signature is missing: ${signature_path}" >&2
-                exit 1
-            fi
-            for algorithm in md5 sha1 sha256 sha512; do
-                verify_repository_checksum "${signature_path}" "${algorithm}"
-            done
-        fi
-    done
-
     cmp \
         "${artifact_dir}/${artifact_id}-${sfiora_version}.aar" \
         "${version_dir}/${artifact_id}-${sfiora_version}.aar"
@@ -233,13 +195,7 @@ ruby -rjson -e '
     end
   ' "${repository_dir}" "${sfiora_version}"
 
-if [[ ${require_signatures} -eq 1 && -n "${signature_fingerprint}" ]]; then
-    ruby -I "${script_dir}" -rverify-maven-signatures -e '
-      repository, core, ui, version, signer = ARGV
-      MavenSignatures.verify!(repository: repository, aars: {"sfiora" => core, "sfiora-ui" => ui},
-        version: version, signer: signer)
-    ' "${repository_artifact}" "${core_artifact}" "${ui_artifact}" "${sfiora_version}" "${signature_fingerprint}"
-elif [[ ${require_signatures} -eq 1 ]]; then
+if [[ ${require_signatures} -eq 1 && -z "${signature_fingerprint}" ]]; then
     sfiora_require_command gpg
     sfiora_require_command gpgconf
     if [[ -z "${SFIORA_SIGNING_KEY:-}" ]]; then

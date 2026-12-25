@@ -56,7 +56,6 @@ ext.configureSfioraPublication = {
         publishing {
             singleVariant("release") {
                 withSourcesJar()
-                withJavadocJar()
             }
         }
     }
@@ -72,6 +71,7 @@ ext.configureSfioraPublication = {
     }
 
     libraryProject.afterEvaluate {
+        libraryProject.apply from: rootProject.file("javadoc.gradle")
         libraryProject.publishing {
             publications {
                 release(MavenPublication) {

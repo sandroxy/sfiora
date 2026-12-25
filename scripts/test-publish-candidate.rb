@@ -51,6 +51,9 @@ class PublishCandidateTest < Minitest::Test
     qualifications = @policy.fetch("qualifications").to_h { |key| [key, true] }
     roles = ReleasePolicy.expected_artifact_roles(@policy, qualifications)
     contents = roles.to_h { |role| [role, role + "\n"] }
+    archive, error, status = Open3.capture3("zip", "-q", "-X", "-", "plugin.json", chdir: @product.to_s)
+    raise error unless status.success?
+    contents["native-android-maven-repository"] = archive.b
     native_paths = NativeReleaseManifest.paths("1.0.0")
     native_manifest = {
       "schemaVersion" => 2, "plugin" => "sfiora", "version" => "1.0.0", "commit" => @commit,
@@ -242,6 +245,8 @@ class PublishCandidateTest < Minitest::Test
     assert_equal [@candidate_root.join("artifacts/sfiora-1.0.0-maven.zip").realpath.to_s], paths
     assert_includes output, "io.github.sandroxy:sfiora-ui:1.0.0"
     assert_includes output, "user-managed"
+    assert_includes output, "bytes ZIP"
+    assert_includes output, "Usage Center"
   end
 
   def test_npm_instructions_do_not_attempt_authentication_or_publication

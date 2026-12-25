@@ -244,6 +244,17 @@ the full `dist/` directory or mistake candidate roles for channel destinations.
 
 ### Android / Maven Central
 
+After 1.3.0, each module supplies five signed files (AAR, POM, Gradle metadata,
+sources and Javadoc) with MD5, SHA-1 and SHA-256 checksums for the files only.
+The signed ZIP contains 50 files. Older versions retain the original checksums
+on both payloads and signatures. The JDK 17 doclet generates searchable pages
+for both Java modules. Check the Gradle sources and Javadoc variants, offline
+links, search and licenses when changing the documentation tooling.
+
+The Maven instructions report the accepted ZIP's file count, uncompressed
+size and archive size. Compare them with the publishing organization's monthly
+file, size and release allowances in Usage Center, including other plugins.
+
 In Central Portal, upload the accepted `sfiora-<version>-maven.zip` in
 user-managed mode and use `sfiora-<version>` as the Deployment Name. The bundle
 contains the signed `io.github.sandroxy:sfiora` and `io.github.sandroxy:sfiora-ui`
